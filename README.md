@@ -1,18 +1,84 @@
 # nuget-publishing
 
-This repository publishes the public BHoM NuGet packages listed in `config/repos.json` to nuget.org on the dates listed in `calendar.json`. A scheduled GitHub Actions workflow builds every package from its repository's `develop` branch and pushes the set. An alpha is pushed without approval; a beta is pushed once a member of the release team has approved the run. It stores no nuget.org key: the publish job obtains a short-lived one through nuget.org Trusted Publishing.
+Publishes the public BHoM NuGet packages to nuget.org on a fixed release calendar.
 
-## What happens on a release day
+The packages are the ones listed in `config/repos.json`, and the release dates are the events in `calendar.json`. On each date a scheduled GitHub Actions workflow builds every package from its repository's `develop` branch and pushes the set. An alpha is pushed without approval; a beta is pushed once a member of the release team has approved the run.
 
-1. Every day, `publish-nuget.yml` starts on a schedule set for 05:17 UTC, and `plan` selects the events dated today (UTC) that are not marked `skip`. With none, the run ends there.
+The repository stores no nuget.org key. The `publish` job obtains a short-lived one through nuget.org Trusted Publishing when it runs.
+
+| If you need to | Go to |
+|---|---|
+| Understand what happens on a release day | [How a release works](#how-a-release-works) |
+| Approve a waiting run | [Approving a run](#approving-a-run) |
+| Try the release path without publishing | [Rehearsing](#rehearsing) |
+| Publish a missed or failed version | [Publishing by hand](#publishing-by-hand) |
+| Add, move or skip a release | [Changing the calendar](#changing-the-calendar) |
+| Act on an issue the workflows opened, or fix a failed run | [When something goes wrong](#when-something-goes-wrong) |
+
+## How a release works
+
+Two scheduled workflows do the work. `publish-nuget.yml` builds and publishes each release, and `watch.yml` checks afterwards that it actually reached nuget.org.
+
+### The publish run
+
+Every day, `publish-nuget.yml` starts on a schedule set for 05:17 UTC and passes through these jobs:
+
+1. `plan` selects the events dated today (UTC) that are not marked `skip`. With none, the run ends there.
 2. `build` builds and packs every package from the commit each `develop` branch pointed at just before 05:00 UTC. Scheduled runs can start hours late, and the build is pinned to 05:00 UTC on the event's date regardless.
 3. `validate` checks the packages and leaves out any that nuget.org already holds.
-4. `publish` pushes the packages to nuget.org. A run whose events are all alphas pushes at once, on the `nuget-org-auto` environment. A run with a beta in it waits for approval on the `nuget-org` environment first, and one approval covers an alpha due the same day.
+4. `publish` pushes the packages to nuget.org, after approval if the run needs it (see below).
 5. `verify` waits up to 30 minutes for nuget.org to list every package.
-6. A failed or cancelled job opens an issue titled `publish-nuget.yml failed: <jobs>`.
-7. Once a day, `watch.yml` checks every event of the 14 days before today (UTC) and opens `NuGet <version> incomplete on nuget.org`, listing the missing packages, for any that is not complete. It also opens `Scheduled runs stop on <date>` when the newest commit on `main` is 45 or more days old.
 
-Approve a run on the day it started (UTC). A run uses `calendar.json` as it was on the day it started, so a run still waiting on a later day is cancelled and started again by hand, not approved. On `nuget-org`, the environment a beta waits on, the person who started a run cannot approve it, so a beta started by hand needs two people. To approve a run:
+If any job fails or is cancelled, the run opens an issue titled `publish-nuget.yml failed: <jobs>`.
+
+### Which runs wait for approval
+
+Whether `publish` waits depends on what the run contains:
+
+| The run's events | `publish` runs on the environment | Approval |
+|---|---|---|
+| All alphas | `nuget-org-auto` | None: the packages are pushed at once. |
+| A beta, with or without an alpha | `nuget-org` | A member of the release team approves first. One approval covers an alpha due the same day. |
+
+> [!NOTE]
+> Until the required reviewers are removed from the `nuget-org-auto` environment, alphas wait for approval too, and are approved in the same way. An administrator adds or removes them in the repository settings: with reviewers, alphas wait; without, they are pushed at once.
+
+### The daily watch
+
+A missed release does not always show up as a failed job, so `watch.yml` checks the result on nuget.org once a day.
+
+It looks at every event of the 14 days before today (UTC) and opens `NuGet <version> incomplete on nuget.org`, listing the missing packages, for any that is not complete.
+
+Events marked `skip` are checked too, so a version published some other way is still watched. Today's events are left out, so a publish run that starts late is not flagged before it has happened; a real miss is flagged the following day.
+
+The watch also opens two warnings:
+
+- `Calendar runs out on <date>` when the last event in `calendar.json` is fewer than 42 days away.
+- `Scheduled runs stop on <date>` when the newest commit on `main` is 45 or more days old.
+
+What to do about each issue is under [Issues the workflows open](#issues-the-workflows-open).
+
+## Operating it
+
+### The release team
+
+Members of the `nuget-publishers` team approve runs, review pull requests to this repository, and are mentioned in the issues the workflows open.
+
+> [!IMPORTANT]
+> Never disable or bypass the `Branch Safety` ruleset on `main`. Whatever is on `main` publishes to nuget.org, so every change goes through a reviewed pull request.
+
+### Approving a run
+
+GitHub notifies you of an approval request for the waiting run. On the run's page the `publish` job shows as waiting for review on the `nuget-org` or `nuget-org-auto` environment.
+
+Approve a run on the day it started (UTC). A run uses `calendar.json` as it was on the day it started, so a run still waiting on a later day is cancelled and started again by hand, not approved.
+
+On `nuget-org`, the environment a beta waits on, the person who started a run cannot approve it. A beta started by hand therefore needs two people.
+
+> [!WARNING]
+> If the run started on an earlier UTC day, do not approve it: cancel it and publish by hand.
+
+To approve a run:
 
 1. Open the repository's Actions tab and select the waiting `Publish NuGet packages` run.
 2. Check that it started today, UTC, from `main`.
@@ -20,29 +86,41 @@ Approve a run on the day it started (UTC). A run uses `calendar.json` as it was 
 4. Check that the summary lists the packages you expect to be pushed, at that version.
 5. If all of these hold, click "Review deployments", tick the environment, then click "Approve and deploy". If any does not, click "Reject".
 
-Until the required reviewers are removed from the `nuget-org-auto` environment, alphas wait for approval too, and are approved in the same way. An administrator adds or removes them in the repository settings: with reviewers, alphas wait; without, they are pushed at once.
+### Rehearsing
 
-## For the release team
+A rehearsal exercises the release path without publishing anything. It runs every job, including the nuget.org login and, for a beta, the approval, but pushes the packages to a folder on the runner instead of nuget.org.
 
-Members of the `nuget-publishers` team approve runs, review pull requests to this repository, and are mentioned in the issues the workflows open.
+```
+gh workflow run publish-nuget.yml --ref main -f version=10.1.0-alpha.1.0 -f rehearsal=true
+```
 
-- Never disable or bypass the `Branch Safety` ruleset on `main`. Whatever is on `main` publishes to nuget.org, so every change goes through a reviewed pull request.
-- GitHub notifies you of an approval request for the waiting run. On the run's page the `publish` job shows as waiting for review on the `nuget-org` or `nuget-org-auto` environment. Follow the steps above.
-- If the run started on an earlier UTC day, do not approve it: cancel it and publish by hand.
-- When an issue mentions the team:
+- The version must be in the calendar and not marked `skip`. Its date does not matter: if it is in the future, the build uses the commits at the moment the run started.
+- The last step of `publish` checks that the folder holds exactly the validated packages.
+- `verify` checks that nuget.org lists none of the packages at that version, so a rehearsal of a version that is already published fails there.
 
-| Issue title | What to do |
-|---|---|
-| `publish-nuget.yml failed: <jobs>`, for example `publish (failure)` | Open the run linked in the issue, find the failed or cancelled job, and follow "When something goes wrong" below. A cancelled run opens this issue too. |
-| `NuGet <version> incomplete on nuget.org` | Publish that version by hand. Packages already on nuget.org with identical content are not pushed again. If the event is marked `skip`, this workflow does not publish it, so whoever publishes that version instead needs to complete it. |
-| `Calendar runs out on <date>` | Add the next events to `calendar.json` by pull request. |
-| `Scheduled runs stop on <date>` | See "When something goes wrong" below. |
+To compare a rehearsal's packages with the same version on nuget.org, download the run's `release` artifact and run:
 
-Close the issue once it is dealt with; nothing closes it automatically.
+```
+pwsh ./scripts/Compare-WithNuGetOrg.ps1 -PackagesFolder <artifact>/<version>/packages -Version <version>
+```
 
-## The calendar
+It reports differences in file lists, dependencies and nuspec metadata, not in file bytes. No workflow runs it.
 
-`calendar.json` is a list of events. Add, move or remove an event by pull request to `main`; the pull request checks validate the file. Only the four keys below are accepted. To cancel an event outright, delete it. When the last event is fewer than 42 days away, the watch opens an issue titled `Calendar runs out on <date>`.
+### Publishing by hand
+
+Use this when a scheduled run was missed, cancelled or failed.
+
+```
+gh workflow run publish-nuget.yml --ref main -f version=10.1.0-alpha.1.0
+```
+
+- The version must be in `calendar.json`, dated today or earlier, not marked `skip`, and not already complete on nuget.org. On its own date, 05:00 UTC must have passed. Otherwise `plan` fails and says why.
+- The run builds the same 05:00 UTC commits as the scheduled run would have, and a beta still waits for approval.
+- Packages already on nuget.org with identical content are not pushed again, so a partly published version can be completed this way.
+
+### Changing the calendar
+
+`calendar.json` is a list of events, and every change to it is a pull request to `main`. Add, move or remove an event that way; the pull request checks validate the file. To cancel an event outright, delete it.
 
 ```json
 [
@@ -52,6 +130,8 @@ Close the issue once it is dealt with; nothing closes it automatically.
 ]
 ```
 
+Only these four keys are accepted:
+
 | Key | Required | Meaning |
 |---|---|---|
 | `date` | yes | The UTC day to publish on, `yyyy-MM-dd`. |
@@ -59,32 +139,26 @@ Close the issue once it is dealt with; nothing closes it automatically.
 | `sprint` | for a beta | The sprint number written into the release notes. An alpha takes it from its version. |
 | `skip` | no | `true` means the workflow does not publish this event. The daily watch still checks it. |
 
-## Publishing by hand
-
-```
-gh workflow run publish-nuget.yml --ref main -f version=10.1.0-alpha.1.0
-```
-
-- Use this when a scheduled run was missed, cancelled or failed.
-- The version must be in `calendar.json`, dated today or earlier, not marked `skip`, and not already complete on nuget.org. On its own date, 05:00 UTC must have passed. Otherwise `plan` fails and says why.
-- The run builds the same 05:00 UTC commits as the scheduled run would have, and a beta still waits for approval.
-- Packages already on nuget.org with identical content are not pushed again, so a partly published version can be completed this way.
-
-## Rehearsing
-
-```
-gh workflow run publish-nuget.yml --ref main -f version=10.1.0-alpha.1.0 -f rehearsal=true
-```
-
-- A rehearsal runs every job, including the nuget.org login and, for a beta, the approval, but pushes the packages to a folder on the runner instead of nuget.org.
-- The version must be in the calendar and not marked `skip`. Its date does not matter: if it is in the future, the build uses the commits at the moment the run started.
-- The last step of `publish` checks that the folder holds exactly the validated packages.
-- `verify` checks that nuget.org lists none of the packages at that version, so a rehearsal of a version that is already published fails there.
-- To compare a rehearsal's packages with the same version on nuget.org, download the run's `release` artifact and run `pwsh ./scripts/Compare-WithNuGetOrg.ps1 -PackagesFolder <artifact>/<version>/packages -Version <version>`. It reports differences in file lists, dependencies and nuspec metadata, not in file bytes. No workflow runs it.
+When the last event is fewer than 42 days away, the watch opens an issue titled `Calendar runs out on <date>`.
 
 ## When something goes wrong
 
-A run cannot be re-run on a later day, because it would use the calendar as it was then: "Re-run all jobs" is refused by `plan` on any day, and "Re-run failed jobs" is refused by `publish` once the day `plan` ran has passed. Start a new run by hand instead. Issues opened by the workflows are closed by hand.
+### Re-running
+
+A run cannot be re-run on a later day, because it would use the calendar as it was then: "Re-run all jobs" is refused by `plan` on any day, and "Re-run failed jobs" is refused by `publish` once the day `plan` ran has passed. Start a new run by hand instead.
+
+### Issues the workflows open
+
+Each of these issues mentions the release team. Close the issue once it is dealt with; nothing closes it automatically.
+
+| Issue title | What to do |
+|---|---|
+| `publish-nuget.yml failed: <jobs>`, for example `publish (failure)` | Open the run linked in the issue, find the failed or cancelled job, and use the table below. A cancelled run opens this issue too. |
+| `NuGet <version> incomplete on nuget.org` | Publish that version by hand. Packages already on nuget.org with identical content are not pushed again. If the event is marked `skip`, this workflow does not publish it, so whoever publishes that version instead needs to complete it. |
+| `Calendar runs out on <date>` | Add the next events to `calendar.json` by pull request. |
+| `Scheduled runs stop on <date>` | `main` has had no commit for 45 days. Merge any small reviewed change to `main` before the date, then close the issue. See also [If nothing runs at all](#if-nothing-runs-at-all). |
+
+### Failed runs
 
 | Symptom | What to do |
 |---|---|
@@ -95,12 +169,26 @@ A run cannot be re-run on a later day, because it would use the calendar as it w
 | `publish` failed part way | On the same day, use "Re-run failed jobs" on that run, or publish by hand. On a later day, publish by hand. |
 | `plan` or `publish` says the run cannot be re-run | Publish by hand. |
 | `verify` timed out | nuget.org had not listed every package within 30 minutes. The next day's watch checks again. |
-| An issue `Scheduled runs stop on <date>` is open | `main` has had no commit for 45 days. Merge any small reviewed change to `main` before the date, then close the issue. |
-| No scheduled run starts all day and the watch is silent too | GitHub disables scheduled workflows in a public repository after 60 days without repository activity, and a disabled workflow opens no issue. `gh workflow list --all` shows the state `disabled_inactivity`, and the workflow's page in the Actions tab shows an "Enable workflow" button. Click it, or run `gh workflow enable publish-nuget.yml` and `gh workflow enable watch.yml`, then publish by hand any event that was missed. |
-| The workflow must stop publishing | Set `skip: true` on the affected events by pull request. |
 | Issues mention nobody, or "Log in to nuget.org" failed | Check the repository variables `RELEASE_TEAM_MENTION` (the release team's mention) and `NUGET_USER` (the nuget.org profile name the Trusted Publishing policy was created under). |
 
-## Folder layout
+### Stopping publication
+
+To stop the workflow publishing, set `skip: true` on the affected events by pull request.
+
+Disabling the workflow is not a substitute: anyone with write access to the repository can re-enable it, while a `skip` has to pass a reviewed pull request.
+
+### If nothing runs at all
+
+GitHub disables scheduled workflows in a public repository after 60 days without repository activity, and a disabled workflow opens no issue. The symptom is that no scheduled run starts all day and the watch is silent too.
+
+To confirm, run `gh workflow list --all` and look for the state `disabled_inactivity`, or open the workflow's page in the Actions tab, which shows an "Enable workflow" button. To recover:
+
+1. Click "Enable workflow", or run `gh workflow enable publish-nuget.yml` and `gh workflow enable watch.yml`.
+2. Publish by hand any event that was missed.
+
+The `Scheduled runs stop on <date>` issue, opened once `main` has gone 45 days without a commit, is the early warning for this.
+
+## Repository layout
 
 | Path | Content |
 |---|---|
@@ -122,4 +210,8 @@ python scripts/Test-Policy.py
 pwsh ./scripts/Test-Calendar.ps1
 ```
 
-On Windows PowerShell 5.1 replace `pwsh` with `powershell -File`; the push-step tests are skipped unless `bash`, `jq` and `sha256sum` are available; and `tests/PinnedCommit.Live.ps1`, which calls the GitHub API, is not one of these and is run by hand.
+When running them locally:
+
+- On Windows PowerShell 5.1, replace `pwsh` with `powershell -File`.
+- The push-step tests are skipped unless `bash`, `jq` and `sha256sum` are available.
+- `tests/PinnedCommit.Live.ps1` calls the GitHub API, so it is not one of these and is run by hand.
