@@ -320,8 +320,16 @@ jobs:
         run: |
           Import-Module ./scripts/Validate.psm1
           $results = if ($env:RESULTS) { $env:RESULTS } else { '[]' }
-          Invoke-Verify -ConfigPath config/repos.json -ReleaseRoot (Join-Path $env:RUNNER_TEMP 'release') -EventsJson $env:EVENTS `
-            -Rehearsal ($env:REHEARSAL -eq 'true') -ToPublishJson $env:TO_PUBLISH -PublishResultsJson $results -TimeoutMinutes 30
+          $verify = @{
+            ConfigPath         = 'config/repos.json'
+            ReleaseRoot        = Join-Path $env:RUNNER_TEMP 'release'
+            EventsJson         = $env:EVENTS
+            Rehearsal          = $env:REHEARSAL -eq 'true'
+            ToPublishJson      = $env:TO_PUBLISH
+            PublishResultsJson = $results
+            TimeoutMinutes     = 30
+          }
+          Invoke-Verify @verify
 
   alert:
     needs: [plan, build, validate, publish, verify]

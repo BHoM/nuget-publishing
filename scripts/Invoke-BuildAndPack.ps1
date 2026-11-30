@@ -1,4 +1,8 @@
 <#
+.SYNOPSIS
+Builds and packs the packages in config/repos.json at pinned commits. Publishes nothing.
+
+.DESCRIPTION
 Clones, builds and packs the repositories in config/repos.json at pinned commits, so that the packages
 match the ones the bot published, with failures surfaced instead of skipped. Writes the .nupkg files
 and manifest.json (ID, file, SHA-256, tier and pinned commit of each package) under -OutDir. Publishes
@@ -8,6 +12,7 @@ nothing.
 for an alpha (whose version carries it). The default code location is the path embedded in the PDBs of
 every package published so far, so those paths stay the same.
 #>
+[CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ConfigPath,
     [Parameter(Mandatory)][string]$PinnedPath,
@@ -34,7 +39,8 @@ $assetPaths = @{
 }
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-$msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+$msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' |
+    Select-Object -First 1
 if (-not $msbuild) { throw 'MSBuild not found through vswhere.' }
 $nuget = (Get-Command nuget.exe -ErrorAction Stop).Source
 Write-Host "MSBuild: $msbuild ($(& $msbuild -nologo -version | Select-Object -Last 1))"
@@ -44,7 +50,8 @@ $env:MSBUILDDISABLENODEREUSE = '1'
 # Start clean: working folders and ProgramData\BHoM.
 # Deleting C:\ProgramData\BHoM wipes a developer's installed BHoM, so only do it on an ephemeral Actions runner.
 if ($env:GITHUB_ACTIONS -ne 'true') {
-    throw 'Refusing to delete C:\ProgramData\BHoM outside GitHub Actions. This script is meant for an ephemeral hosted runner.'
+    throw ('Refusing to delete C:\ProgramData\BHoM outside GitHub Actions. ' +
+        'This script is meant for an ephemeral hosted runner.')
 }
 foreach ($d in @($CodeLocation, $BuiltLocation, 'C:\ProgramData\BHoM')) {
     if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force }
@@ -72,7 +79,8 @@ foreach ($e in $config.repos) {
     Write-Host '::endgroup::'
 
     if (Test-Path -LiteralPath (Join-Path $dir 'altConfigs.txt')) {
-        throw "$($e.repo) has altConfigs.txt at the pinned commit. This script does not build those extra configurations, so the package would be incomplete; extend it before continuing."
+        throw ("$($e.repo) has altConfigs.txt at the pinned commit. This script does not build those extra " +
+            'configurations, so the package would be incomplete; extend it before continuing.')
     }
     if (-not (Test-Path -LiteralPath (Join-Path $dir "$name.sln"))) { throw "$($e.repo): $name.sln not found." }
     $entries[$e.repo] = [pscustomobject]@{
@@ -85,7 +93,7 @@ foreach ($e in $config.repos) {
 $deps = @{}
 foreach ($k in $entries.Keys) { $deps[$k] = $entries[$k].Dependencies }
 $tiers = Get-TierOrder -Repos @($entries.Keys) -Dependencies $deps
-for ($i = 0; $i -lt $tiers.Count; $i++) { Write-Host "Tier $i`: $($tiers[$i] -join ', ')" }
+for ($i = 0; $i -lt $tiers.Count; $i++) { Write-Host "Tier ${i}: $($tiers[$i] -join ', ')" }
 
 $packages = @{}
 $status = [ordered]@{}
@@ -98,65 +106,84 @@ foreach ($tier in $tiers) {
         $failedDeps = @($e.Dependencies | Where-Object { $status[$_].status -ne 'packed' })
         if ($failedDeps.Count -gt 0) {
             $roots = @($failedDeps | ForEach-Object { $status[$_].rootCause } | Select-Object -Unique)
-            $status[$key] = [pscustomobject]@{ repo = $key; status = 'not attempted'; rootCause = ($roots -join ', '); detail = "Upstream failure in $($failedDeps -join ', ')"; packageId = $e.ExpectedId; libTfm = $null }
+            $status[$key] = [pscustomobject]@{
+                repo = $key; status = 'not attempted'; rootCause = ($roots -join ', ')
+                detail = "Upstream failure in $($failedDeps -join ', ')"; packageId = $e.ExpectedId; libTfm = $null
+            }
             Write-Host "::error title=$($e.Name) not attempted::Root cause: $($roots -join ', ')"
             continue
         }
 
         $log = Join-Path $logDir "$($e.Name).log"
         $sln = Join-Path $e.Dir "$($e.Name).sln"
+        $slnArg = "`"$sln`""
         $stage = 'start'
         try {
             Write-Host "::group::Build $key"
-            if ([string]::IsNullOrEmpty($e.Config)) {
-                # DEVIATION: a failed nuget restore stops the build.
-                $stage = 'nuget restore'
-                Invoke-Logged -FilePath $nuget -Arguments "restore `"$sln`"" -LogFile $log -Repo $key -Stage $stage -TimeoutMinutes $TimeoutMinutes -WorkingDirectory $e.Dir
-                $stage = 'msbuild Debug'
-                Invoke-Logged -FilePath $msbuild -Arguments "`"$sln`" /v:m /p:Configuration=Debug" -LogFile $log -Repo $key -Stage $stage -TimeoutMinutes $TimeoutMinutes -WorkingDirectory $e.Dir
-            }
-            else {
-                # With a config: Debug first so ProgramData is populated, then clear Build\ and build
-                # the named config. DEVIATION: a failed Debug build stops the build.
-                # DEVIATION: a failed nuget restore stops the build.
-                $stage = 'nuget restore'
-                Invoke-Logged -FilePath $nuget -Arguments "restore `"$sln`"" -LogFile $log -Repo $key -Stage $stage -TimeoutMinutes $TimeoutMinutes -WorkingDirectory $e.Dir
-                $stage = 'msbuild Debug (pre-config)'
-                Invoke-Logged -FilePath $msbuild -Arguments "`"$sln`" /v:m /p:Configuration=Debug" -LogFile $log -Repo $key -Stage $stage -TimeoutMinutes $TimeoutMinutes -WorkingDirectory $e.Dir
+            $logged = @{ LogFile = $log; Repo = $key; TimeoutMinutes = $TimeoutMinutes; WorkingDirectory = $e.Dir }
+            # DEVIATION: a failed nuget restore stops the build.
+            $stage = 'nuget restore'
+            Invoke-Logged @logged -FilePath $nuget -Arguments "restore $slnArg" -Stage $stage
+            # With a config, this Debug build populates ProgramData before the named config is built.
+            # DEVIATION: a failed Debug build stops the build.
+            $stage = 'msbuild Debug'
+            Invoke-Logged @logged -FilePath $msbuild -Arguments "$slnArg /v:m /p:Configuration=Debug" -Stage $stage
+            if (-not [string]::IsNullOrEmpty($e.Config)) {
+                $configArg = "/p:Configuration=$($e.Config)"
                 Remove-Item -LiteralPath (Join-Path $e.Dir 'Build') -Recurse -Force
                 # DEVIATION: a failed msbuild -restore stops the build.
                 $stage = "msbuild -restore $($e.Config)"
-                Invoke-Logged -FilePath $msbuild -Arguments "-restore `"$sln`" /p:Configuration=$($e.Config)" -LogFile $log -Repo $key -Stage $stage -TimeoutMinutes $TimeoutMinutes -WorkingDirectory $e.Dir
+                Invoke-Logged @logged -FilePath $msbuild -Arguments "-restore $slnArg $configArg" -Stage $stage
                 $stage = "msbuild $($e.Config)"
-                Invoke-Logged -FilePath $msbuild -Arguments "`"$sln`" /v:m /p:Configuration=$($e.Config)" -LogFile $log -Repo $key -Stage $stage -TimeoutMinutes $TimeoutMinutes -WorkingDirectory $e.Dir
+                Invoke-Logged @logged -FilePath $msbuild -Arguments "$slnArg /v:m $configArg" -Stage $stage
             }
 
             $stage = 'nuspec'
             $depPackages = @($e.Dependencies | ForEach-Object { $packages[$_] })
             $outFolder = Join-Path $BuiltLocation $e.Name
-            $pkg = New-BotNuspec -RepoName $e.Name -RepoLocation $e.Dir -OutputFolder $outFolder `
-                -Release $release -AssetPaths $assetPaths -DependencyPackages $depPackages
-            if ($pkg.Id -cne $e.ExpectedId) { throw "Template package ID is '$($pkg.Id)', config expects '$($e.ExpectedId)'." }
+            $nuspecArgs = @{
+                RepoName           = $e.Name
+                RepoLocation       = $e.Dir
+                OutputFolder       = $outFolder
+                Release            = $release
+                AssetPaths         = $assetPaths
+                DependencyPackages = $depPackages
+            }
+            $pkg = New-BotNuspec @nuspecArgs
+            if ($pkg.Id -cne $e.ExpectedId) {
+                throw "Template package ID is '$($pkg.Id)', config expects '$($e.ExpectedId)'."
+            }
 
             $stage = 'nuget pack'
-            Invoke-Logged -FilePath $nuget -Arguments "pack `"$($pkg.NuspecPath)`" -OutputDirectory `"$outFolder`"" -LogFile $log -Repo $key -Stage $stage -TimeoutMinutes $TimeoutMinutes -WorkingDirectory $outFolder
+            # nuget pack runs in the output folder, not the repository.
+            $logged.WorkingDirectory = $outFolder
+            $packArgs = "pack `"$($pkg.NuspecPath)`" -OutputDirectory `"$outFolder`""
+            Invoke-Logged @logged -FilePath $nuget -Arguments $packArgs -Stage $stage
             $nupkg = Join-Path $outFolder "$($pkg.Id).$Version.nupkg"
             if (-not (Test-Path -LiteralPath $nupkg)) { throw "nuget pack exited 0 but $nupkg does not exist." }
 
             Copy-Item -LiteralPath $nupkg -Destination $pkgDir -Force
-            Copy-Item -LiteralPath $pkg.NuspecPath -Destination (Join-Path $nuspecDir "$($e.Name).input.nuspec") -Force
+            $nuspecCopy = Join-Path $nuspecDir "$($e.Name).input.nuspec"
+            Copy-Item -LiteralPath $pkg.NuspecPath -Destination $nuspecCopy -Force
             $packages[$key] = $pkg
-            $status[$key] = [pscustomobject]@{ repo = $key; status = 'packed'; rootCause = $null; detail = "licence from $($pkg.LicenceSource)"; packageId = $pkg.Id; libTfm = $pkg.LibTfm }
+            $status[$key] = [pscustomobject]@{
+                repo = $key; status = 'packed'; rootCause = $null
+                detail = "licence from $($pkg.LicenceSource)"; packageId = $pkg.Id; libTfm = $pkg.LibTfm
+            }
             Write-Host '::endgroup::'
         }
         catch {
             Write-Host '::endgroup::'
             $msg = $_.Exception.Message
             $kind = if ($_.Exception -is [System.TimeoutException]) { 'timed out' } else { 'failed' }
-            $status[$key] = [pscustomobject]@{ repo = $key; status = $kind; rootCause = $key; detail = "$stage`: $msg"; packageId = $e.ExpectedId; libTfm = $null }
+            $status[$key] = [pscustomobject]@{
+                repo = $key; status = $kind; rootCause = $key
+                detail = "${stage}: $msg"; packageId = $e.ExpectedId; libTfm = $null
+            }
             Write-Host "::error title=$($e.Name) $kind at $stage::$msg"
             if (Test-Path -LiteralPath $log) {
-                Select-String -LiteralPath $log -Pattern ': error ' | Select-Object -First 20 | ForEach-Object { Write-Host "::error title=$($e.Name)::$($_.Line.Trim())" }
+                Select-String -LiteralPath $log -Pattern ': error ' | Select-Object -First 20 |
+                    ForEach-Object { Write-Host "::error title=$($e.Name)::$($_.Line.Trim())" }
                 Write-Host "--- last 40 lines of $log ---"
                 Get-Content -LiteralPath $log -Tail 40 | Write-Host
             }
@@ -165,11 +192,15 @@ foreach ($tier in $tiers) {
 }
 
 $summary = @($status.Values)
-$summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $OutDir 'build-summary.json') -Encoding utf8
+$summary | ConvertTo-Json -Depth 4 |
+    Set-Content -LiteralPath (Join-Path $OutDir 'build-summary.json') -Encoding utf8
 $md = @('| Repository | Status | Root cause | lib TFM | Detail |', '|---|---|---|---|---|')
-$md += $summary | ForEach-Object { "| $($_.repo) | $($_.status) | $($_.rootCause) | $($_.libTfm) | $($_.detail) |" }
+$md += $summary |
+    ForEach-Object { "| $($_.repo) | $($_.status) | $($_.rootCause) | $($_.libTfm) | $($_.detail) |" }
 $md | Set-Content -LiteralPath (Join-Path $OutDir 'build-summary.md') -Encoding utf8
-if ($env:GITHUB_STEP_SUMMARY) { (@('## Build and pack') + $md) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY }
+if ($env:GITHUB_STEP_SUMMARY) {
+    (@('## Build and pack') + $md) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+}
 
 $bad = @($summary | Where-Object { $_.status -ne 'packed' })
 if ($bad.Count -gt 0) {
@@ -182,10 +213,11 @@ $manifest = [ordered]@{
     cutoffUtc = $pinned.cutoffUtc
     packages  = @(foreach ($e in $config.repos) {
             $file = "$($e.packageId).$Version.nupkg"
+            $hash = (Get-FileHash -LiteralPath (Join-Path $pkgDir $file) -Algorithm SHA256).Hash
             [ordered]@{
                 id     = $e.packageId
                 file   = $file
-                sha256 = (Get-FileHash -LiteralPath (Join-Path $pkgDir $file) -Algorithm SHA256).Hash.ToLowerInvariant()
+                sha256 = $hash.ToLowerInvariant()
                 tier   = $tierOf[$e.repo]
                 repo   = $e.repo
                 pin    = $entries[$e.repo].Sha

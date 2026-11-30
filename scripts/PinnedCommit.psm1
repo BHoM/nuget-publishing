@@ -22,13 +22,13 @@ $script:Branch = 'develop'
 function ConvertTo-UtcOffset($Value, [string]$What) {
     # PowerShell 7's ConvertFrom-Json turns ISO 8601 strings into DateTime values; 5.1 leaves strings.
     if ($Value -is [DateTime]) {
-        if ($Value.Kind -eq [DateTimeKind]::Unspecified) { throw "$What has a time with no zone: $Value" }
+        if ($Value.Kind -eq [DateTimeKind]::Unspecified) { throw "$What has a time with no zone: $Value." }
         return [DateTimeOffset]$Value.ToUniversalTime()
     }
     if ($Value -is [string] -and $Value -match '(Z|[+-][0-9]{2}:[0-9]{2})\z') {
         return [DateTimeOffset]::Parse($Value, [Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()
     }
-    throw "$What is not a UTC timestamp: '$Value'"
+    throw "$What is not a UTC timestamp: '$Value'."
 }
 
 function Format-Utc([DateTimeOffset]$Value) {

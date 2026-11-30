@@ -396,8 +396,16 @@ function Invoke-Logged {
     )
     $errFile = "$LogFile.stderr"
     Add-Content -LiteralPath $LogFile -Value "> `"$FilePath`" $Arguments"
-    $p = Start-Process -FilePath $FilePath -ArgumentList $Arguments -WorkingDirectory $WorkingDirectory -NoNewWindow -PassThru `
-        -RedirectStandardOutput "$LogFile.part" -RedirectStandardError $errFile
+    $process = @{
+        FilePath               = $FilePath
+        ArgumentList           = $Arguments
+        WorkingDirectory       = $WorkingDirectory
+        NoNewWindow            = $true
+        PassThru               = $true
+        RedirectStandardOutput = "$LogFile.part"
+        RedirectStandardError  = $errFile
+    }
+    $p = Start-Process @process
     $null = $p.Handle  # forces the handle open so ExitCode is readable after exit
     $finished = $p.WaitForExit($TimeoutMinutes * 60 * 1000)
     if (-not $finished) {
@@ -406,8 +414,8 @@ function Invoke-Logged {
     }
     Get-Content -LiteralPath "$LogFile.part", $errFile -ErrorAction SilentlyContinue | Add-Content -LiteralPath $LogFile
     Remove-Item -LiteralPath "$LogFile.part", $errFile -ErrorAction SilentlyContinue
-    if (-not $finished) { throw [System.TimeoutException]::new("${Repo}: $Stage timed out after $TimeoutMinutes minutes") }
-    if ($p.ExitCode -ne 0) { throw "${Repo}: $Stage exited with code $($p.ExitCode)" }
+    if (-not $finished) { throw [System.TimeoutException]::new("${Repo}: $Stage timed out after $TimeoutMinutes minutes.") }
+    if ($p.ExitCode -ne 0) { throw "${Repo}: $Stage exited with code $($p.ExitCode)." }
 }
 
 Export-ModuleMember -Function Get-ReleaseInfo, Get-TierOrder, Read-DependencyFile, Read-NuspecTemplate, Get-PackageTargetFramework, Copy-RepoDll, Set-DependencyLink, Get-CopyrightText, Save-Nuspec, New-BotNuspec, Invoke-Logged
