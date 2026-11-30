@@ -75,6 +75,12 @@ $cases = @(
         Refuse = 'ends at 2026-09-25T11:57:36Z, after the cutoff'
     },
     @{
+        Name = 'activity timestamp with no zone is refused, the message ending in a full stop'
+        Cutoff = '2026-11-04T14:59:05Z'
+        Routes = @{ $activity = (Page @((New-Entry '2026-11-05T14:04:10' $sha.merge1105 -Before $sha.merge1027)) $null) }
+        Refuse = "activity timestamp is not a UTC timestamp: '2026-11-05T14:04:10'."
+    },
+    @{
         Name = 'no activity at all'
         Cutoff = '2026-11-04T14:59:05Z'
         Routes = @{ $activity = (Page @() $null) }

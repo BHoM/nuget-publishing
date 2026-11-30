@@ -71,6 +71,30 @@ try {
         if ($cfg.assets.PSObject.Properties.Name -contains 'readme') { throw 'assets.readme is still configured' }
         "assets: $($cfg.assets.PSObject.Properties.Name -join ', ')"
     }
+
+    # Invoke-Logged runs the build tools on the Windows build runner, and kills a process tree that times out
+    # with taskkill, so these cases run only on Windows. They run this PowerShell as the child process.
+    if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
+        $shell = (Get-Process -Id $PID).Path
+        $log = Join-Path $tmp 'logged.log'
+        $logged = @{ FilePath = $shell; LogFile = $log; Repo = 'BHoM/Sample'; Stage = 'sample'; WorkingDirectory = $tmp }
+        Check 'Invoke-Logged: a process that exits 0 has its output logged' {
+            Invoke-Logged @logged -Arguments '-NoProfile -Command "Write-Output logged-line"' -TimeoutMinutes 1
+            if (-not (Select-String -LiteralPath $log -SimpleMatch 'logged-line' -Quiet)) { throw 'output not in the log' }
+            if (Test-Path -LiteralPath "$log.part") { throw 'the .part file was left behind' }
+            'output logged'
+        }
+        Check 'Invoke-Logged: a non-zero exit throws, the message ending in a full stop' {
+            Refuses { Invoke-Logged @logged -Arguments '-NoProfile -Command "exit 3"' -TimeoutMinutes 1 } 'BHoM/Sample: sample exited with code 3.'
+        }
+        Check 'Invoke-Logged: a timeout throws TimeoutException, the message ending in a full stop' {
+            try { Invoke-Logged @logged -Arguments '-NoProfile -Command "Start-Sleep 30"' -TimeoutMinutes 0; throw 'did not time out' }
+            catch [System.TimeoutException] {
+                if ($_.Exception.Message -cne 'BHoM/Sample: sample timed out after 0 minutes.') { throw "message '$($_.Exception.Message)'" }
+                "refused: $($_.Exception.Message)"
+            }
+        }
+    }
 }
 finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force } }
 
