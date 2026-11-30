@@ -23,7 +23,7 @@ Two scheduled workflows do the work. `publish-nuget.yml` builds and publishes ea
 
 Every day, `publish-nuget.yml` starts on a schedule set for 05:17 UTC and passes through these jobs:
 
-1. `plan` selects the events dated today (UTC) that are not marked `skip`. With none, the run ends there.
+1. `plan` selects the events dated today (UTC) that are not marked `skip` and whose 05:00 UTC cutoff has passed. With none, the run ends there. A scheduled run that starts after midnight UTC therefore selects nothing, and the event it was due to publish is left for the watch to flag and for a run by hand.
 2. `build` builds and packs every package from the commit each `develop` branch pointed at just before 05:00 UTC. Scheduled runs can start hours late, and the build is pinned to 05:00 UTC on the event's date regardless.
 3. `validate` checks the packages and leaves out any that nuget.org already holds.
 4. `publish` pushes the packages to nuget.org, after approval if the run needs it (see below).
@@ -53,7 +53,7 @@ Events marked `skip` are checked too, so a version published some other way is s
 
 The watch also opens two warnings:
 
-- `Calendar runs out on <date>` when the last event in `calendar.json` is fewer than 42 days away.
+- `Calendar runs out on <date>` when the last event in `calendar.json` is fewer than 42 days away or already past, or when the calendar has no events.
 - `Scheduled runs stop on <date>` when the newest commit on `main` is 45 or more days old.
 
 What to do about each issue is under [Issues the workflows open](#issues-the-workflows-open).
@@ -65,7 +65,7 @@ What to do about each issue is under [Issues the workflows open](#issues-the-wor
 Members of the `nuget-publishers` team approve runs, review pull requests to this repository, and are mentioned in the issues the workflows open.
 
 > [!IMPORTANT]
-> Never disable or bypass the `Branch Safety` ruleset on `main`. Whatever is on `main` publishes to nuget.org, so every change goes through a reviewed pull request.
+> Never disable or bypass the `Branch Safety` ruleset on `main`. Whatever is on `main` decides what is published to nuget.org and when: the calendar, the package list and the workflows. The packages themselves are built from each repository's `develop` branch. So every change to `main` goes through a reviewed pull request.
 
 ### Approving a run
 
@@ -82,13 +82,13 @@ To approve a run:
 
 1. Open the repository's Actions tab and select the waiting `Publish NuGet packages` run.
 2. Check that it started today, UTC, from `main`.
-3. Check that each version in its summary is in `calendar.json` on `main`, dated today or, for a run started by hand, earlier, and not marked `skip`. A rehearsal, shown in the summary as `Rehearsal: True`, may have any date.
-4. Check that the summary lists the packages you expect to be pushed, at that version.
+3. Check that each version listed under Plan in its summary is in `calendar.json` on `main`, dated today or, for a run started by hand, earlier, and not marked `skip`. A rehearsal, shown in the summary as `Rehearsal: True`, may have any date.
+4. Check that the summary lists under Validate the packages you expect to be pushed, at that version.
 5. If all of these hold, click "Review deployments", tick the environment, then click "Approve and deploy". If any does not, click "Reject".
 
 ### Rehearsing
 
-A rehearsal exercises the release path without publishing anything. It runs every job, including the nuget.org login and, for a beta, the approval, but pushes the packages to a folder on the runner instead of nuget.org.
+A rehearsal exercises the release path without publishing anything. It runs every job, including the nuget.org login and, for a beta, the approval, but pushes the packages to a folder on the runner instead of nuget.org. The exception is a version nuget.org already holds in full: `validate` then finds nothing to push, so `publish` is skipped.
 
 ```
 gh workflow run publish-nuget.yml --ref main -f version=10.1.0-alpha.1.0 -f rehearsal=true
@@ -139,7 +139,7 @@ Only these four keys are accepted:
 | `sprint` | for a beta | The sprint number written into the release notes. An alpha takes it from its version. |
 | `skip` | no | `true` means the workflow does not publish this event. The daily watch still checks it. |
 
-When the last event is fewer than 42 days away, the watch opens an issue titled `Calendar runs out on <date>`.
+When the last event is fewer than 42 days away or already past, or the calendar has no events, the watch opens an issue titled `Calendar runs out on <date>`.
 
 ## When something goes wrong
 
@@ -194,8 +194,8 @@ The `Scheduled runs stop on <date>` issue, opened once `main` has gone 45 days w
 |---|---|
 | `calendar.json` | The release events. |
 | `config/`, `assets/` | `repos.json` lists the 16 repositories and their package IDs, which are listed again in `scripts/Test-Policy.py`. `assets/` holds the icon and default licence packed into every package. |
-| `.github/workflows/` | `publish-nuget.yml` (the release), `watch.yml` (the daily check) and `pr-checks.yml` (the checks on every pull request). |
-| `scripts/` | What the workflow jobs run, and the calendar and policy checks. The build script runs only on a hosted runner, because it deletes `C:\ProgramData\BHoM`. |
+| `.github/workflows/` | `publish-nuget.yml` (the release), `watch.yml` (the daily check) and `pr-checks.yml` (the checks on every pull request to `main`). |
+| `scripts/` | What the workflow jobs run, and the calendar and policy checks. The build script refuses to run outside GitHub Actions, because it deletes `C:\ProgramData\BHoM`. |
 | `tests/` | Offline tests for the scripts and workflows, with their samples. |
 
 ## Running the tests
@@ -213,5 +213,5 @@ pwsh ./scripts/Test-Calendar.ps1
 When running them locally:
 
 - On Windows PowerShell 5.1, replace `pwsh` with `powershell -File`.
-- The push-step tests are skipped unless `bash`, `jq` and `sha256sum` are available.
+- The push-step tests are skipped unless `bash`, `jq` and `sha256sum` are available, and the tests of the "Check files against the validated list" step also need `unzip`.
 - `tests/PinnedCommit.Live.ps1` calls the GitHub API, so it is not one of these and is run by hand.
