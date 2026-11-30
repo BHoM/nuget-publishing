@@ -22,6 +22,24 @@ Approve a run on the day it started (UTC). A run uses `calendar.json` as it was 
 
 Until the required reviewers are removed from the `nuget-org-auto` environment, alphas wait for approval too, and are approved in the same way. An administrator adds or removes them in the repository settings: with reviewers, alphas wait; without, they are pushed at once.
 
+## For the release team
+
+Members of the `nuget-publishers` team approve runs, review pull requests to this repository, and are mentioned in the issues the workflows open.
+
+- Never disable or bypass the `Branch Safety` ruleset on `main`. Whatever is on `main` publishes to nuget.org, so every change goes through a reviewed pull request.
+- GitHub notifies you of an approval request for the waiting run. On the run's page the `publish` job shows as waiting for review on the `nuget-org` or `nuget-org-auto` environment. Follow the steps above.
+- If the run started on an earlier UTC day, do not approve it: cancel it and publish by hand.
+- When an issue mentions the team:
+
+| Issue title | What to do |
+|---|---|
+| `publish-nuget.yml failed: <jobs>`, for example `publish (failure)` | Open the run linked in the issue, find the failed or cancelled job, and follow "When something goes wrong" below. A cancelled run opens this issue too. |
+| `NuGet <version> incomplete on nuget.org` | Publish that version by hand. Packages already on nuget.org with identical content are not pushed again. If the event is marked `skip`, this workflow does not publish it, so whoever publishes that version instead needs to complete it. |
+| `Calendar runs out on <date>` | Add the next events to `calendar.json` by pull request. |
+| `Scheduled runs stop on <date>` | See "When something goes wrong" below. |
+
+Close the issue once it is dealt with; nothing closes it automatically.
+
 ## The calendar
 
 `calendar.json` is a list of events. Add, move or remove an event by pull request to `main`; the pull request checks validate the file. Only the four keys below are accepted. To cancel an event outright, delete it. When the last event is fewer than 42 days away, the watch opens an issue titled `Calendar runs out on <date>`.
