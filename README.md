@@ -120,7 +120,7 @@ gh workflow run publish-nuget.yml --ref main -f version=10.1.0-alpha.1.0
 
 - The version must be in `calendar.json`, dated today or earlier, not marked `skip`, and not already complete on nuget.org. On its own date, 05:00 UTC must have passed. Otherwise `plan` fails and says why.
 - The run builds the same 05:00 UTC commits as the scheduled run would have, and a beta still waits for approval.
-- Packages already on nuget.org with identical content are not pushed again, so a partly published version can be completed this way.
+- Packages already on nuget.org with identical content are not pushed again, so a partly published version can be completed this way, but only if every rebuilt package is identical to the one already pushed. Not every package rebuilds byte for byte. If one differs, `validate` fails and the version has to be respun: see [Respinning a version](#respinning-a-version).
 
 ### Changing the calendar
 
@@ -158,7 +158,7 @@ These issues reach the release team because its members watch the repository for
 | Issue title | What to do |
 |---|---|
 | `publish-nuget.yml failed: <jobs>`, for example `publish (failure)` | Open the run linked in the issue, find the failed or cancelled job, and use the table below. A cancelled run opens this issue too. |
-| `NuGet <version> incomplete on nuget.org` | Publish that version by hand. Packages already on nuget.org with identical content are not pushed again. If the event is marked `skip`, this workflow does not publish it, so whoever publishes that version instead needs to complete it. |
+| `NuGet <version> incomplete on nuget.org` | Publish that version by hand. Packages already on nuget.org with identical content are not pushed again; if `validate` reports different content, see [Respinning a version](#respinning-a-version). If the event is marked `skip`, this workflow does not publish it, so whoever publishes that version instead needs to complete it, unless it has been respun. |
 | `Calendar runs out on <date>` | Add the next events to `calendar.json` by pull request. |
 | `watch.yml failed` | The daily watch did not finish, so that day's checks did not happen. Open the run linked in the issue and fix the cause, then run `gh workflow run watch.yml --ref main` to check again. Later failures comment on this issue while it is open. |
 | `Scheduled runs stop on <date>` | `main` has had no commit for 45 days. Merge any small reviewed change to `main` before the date, then close the issue. See also [If nothing runs at all](#if-nothing-runs-at-all). |
@@ -170,11 +170,40 @@ These issues reach the release team because its members watch the repository for
 | Nobody approved on the day, or the run is stuck waiting | Cancel the run, then publish by hand. |
 | `build` failed at "Pin commits" | A repository's commit at 05:00 UTC could not be established with confidence. The step summary names the repository and the reason. Publish by hand once the cause has cleared. |
 | `build` failed later | The `build-logs` artifact of the run holds each repository's log. A run by hand still builds the 05:00 UTC commits, so a fix merged later is not picked up. |
-| `validate` reports a package "already on nuget.org with different content" | That version cannot be replaced. Add a new event with a new version. |
-| `publish` failed part way | On the same day, use "Re-run failed jobs" on that run, or publish by hand. On a later day, publish by hand. |
+| `validate` reports a package "already on nuget.org with different content" | That version cannot be replaced or completed. Respin it, see [Respinning a version](#respinning-a-version). |
+| `publish` failed part way | On the same day, use "Re-run failed jobs" on that run: it pushes the packages that run already built. Otherwise publish by hand, which rebuilds them and completes the version only if they come out identical. If `validate` then reports different content, respin. |
 | `plan` or `publish` says the run cannot be re-run | Publish by hand. |
 | `verify` timed out | nuget.org had not listed every package within 30 minutes. The next day's watch checks again. |
 | Issues mention nobody, or "Log in to nuget.org" failed | Check the repository variables `RELEASE_TEAM_MENTION` (the release team's mention) and `NUGET_USER` (the nuget.org profile name the Trusted Publishing policy was created under). |
+
+### Respinning a version
+
+A partly published version whose remaining packages cannot be rebuilt identically cannot be completed. Instead, publish the release again under the next version number, which is called a respin:
+
+- An alpha bumps the last number: `10.1.0-alpha.1.0` becomes `10.1.0-alpha.1.1`.
+- A beta bumps its number: `10.1.0-beta.0` becomes `10.1.0-beta.1`.
+
+In one pull request to `calendar.json`, add the new version as a new event with the same date as the original, and mark the original `skip`:
+
+```json
+[
+  { "date": "2027-01-15", "version": "10.1.0-alpha.1.0", "skip": true },
+  { "date": "2027-01-15", "version": "10.1.0-alpha.1.1" },
+  { "date": "2027-01-29", "version": "10.1.0-alpha.2.0" }
+]
+```
+
+Once it is merged, publish the new version by hand:
+
+```
+gh workflow run publish-nuget.yml --ref main -f version=10.1.0-alpha.1.1
+```
+
+- All 16 packages are published at the new version. Keeping the original date means the run builds the same 05:00 UTC commits as the partial version.
+- Marking the original `skip` in the same pull request stops any later run from trying to complete it.
+- The packages already on nuget.org at the original version stay there. An owner of the packages can unlist them on the nuget.org website.
+- The watch keeps reporting the original as incomplete until 14 days after its date. Leave that issue open until then: if it is closed earlier, the next watch opens it again.
+- For an alpha, waiting for the next alpha instead is acceptable. A beta is respun.
 
 ### Stopping publication
 
