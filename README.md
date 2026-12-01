@@ -64,7 +64,9 @@ What to do about each issue is under [Issues the workflows open](#issues-the-wor
 
 ### The release team
 
-Members of the `nuget-publishers` team approve runs, review pull requests to this repository, and are mentioned in the issues the workflows open.
+Members of the `nuget-publishers` team approve runs and review pull requests to this repository.
+
+When you join the team, set Watch > Custom > Issues on this repository. That is how the issues the workflows open reach you: they mention the team, but the mention does not notify anyone. Approval requests reach you without it.
 
 > [!IMPORTANT]
 > Never disable or bypass the `Branch Safety` ruleset on `main`. Whatever is on `main` decides what is published to nuget.org and when: the calendar, the package list and the workflows. The packages themselves are built from each repository's `develop` branch. So every change to `main` goes through a reviewed pull request.
@@ -151,7 +153,7 @@ A run cannot be re-run on a later day, because it would use the calendar as it w
 
 ### Issues the workflows open
 
-Each of these issues mentions the release team. Close the issue once it is dealt with; nothing closes it automatically.
+These issues reach the release team because its members watch the repository for issues; the team mention in each does not notify anyone. Close the issue once it is dealt with; nothing closes it automatically.
 
 | Issue title | What to do |
 |---|---|
