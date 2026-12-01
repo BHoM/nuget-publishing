@@ -4,8 +4,9 @@ Import-Module (Join-Path $PSScriptRoot 'Release.psm1')
 
 # The plan job: chooses the events a run of publish-nuget.yml builds.
 #
-#   schedule           every event dated today (UTC) that is not skipped and whose cutoff has passed; none
-#                      is a normal day. A late run created after midnight selects nothing for the new day.
+#   schedule           every event dated today (UTC) that is not skipped, whose cutoff has passed and that is
+#                      not already complete on nuget.org; none is a normal day. A late run created after
+#                      midnight selects nothing for the new day.
 #   workflow_dispatch  the one event with that version: dated today or earlier, not skipped, and not
 #                      already complete on nuget.org. A rehearsal waives the date and completeness rules
 #                      but not skip, and pins at the earlier of the event's cutoff and the run's start.
@@ -46,6 +47,11 @@ function Select-ReleaseEvent {
 
     if ($EventName -eq 'schedule') {
         $due = @($Calendar | Where-Object { $_.date -ceq $today -and -not $_.skip -and (Get-Cutoff $_) -le $nowSeconds })
+        $due = @($due | Where-Object {
+                if (-not (& $IsComplete $_.version)) { return $true }
+                Write-Host "Skipping $($_.version): every package is already on nuget.org at that version, so there is nothing to publish."
+                return $false
+            })
         $ordered = @($due | Where-Object { (Get-ReleaseKind $_.version) -eq 'alpha' }) + @($due | Where-Object { (Get-ReleaseKind $_.version) -eq 'beta' })
         return , @($ordered | ForEach-Object { New-PlannedEvent $_ (Get-Cutoff $_) })
     }
@@ -80,13 +86,14 @@ function Invoke-Plan {
     <#
     .SYNOPSIS
     Runs the plan job: reads the run's context from the environment and writes the job's outputs.
-    -Now exists so tests do not depend on the time of day.
+    -Now and -GetIndex exist so tests do not depend on the time of day or the network.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$CalendarPath,
         [Parameter(Mandatory)][string]$ConfigPath,
-        [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
+        [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow,
+        [scriptblock]$GetIndex = { param($Url) Invoke-FlatContainerGet -Url $Url }
     )
     if ($env:GITHUB_RUN_ATTEMPT -and $env:GITHUB_RUN_ATTEMPT -ne '1') {
         throw "This is attempt $env:GITHUB_RUN_ATTEMPT of the run, and plan runs once only. Start a new run, so that it reads today's calendar."
@@ -99,7 +106,7 @@ function Invoke-Plan {
     }
     $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
     $calendar = Read-ReleaseCalendar -Path $CalendarPath
-    $isComplete = { param($v) (Get-MissingPackageId -Config $config -Version $v).Count -eq 0 }
+    $isComplete = { param($v) (Get-MissingPackageId -Config $config -Version $v -Get $GetIndex).Count -eq 0 }
     $events = Select-ReleaseEvent -Calendar $calendar -EventName $eventName -Version $env:INPUT_VERSION -Rehearsal $rehearsal -Now $now -IsComplete $isComplete
     $json = ConvertTo-Json -InputObject @($events) -Compress -Depth 3
     if (@($events).Count -eq 0) { $json = '[]' }
@@ -110,7 +117,7 @@ function Invoke-Plan {
     Write-ActionOutput -Name 'planned_on' -Value $now.UtcDateTime.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
     if ($env:GITHUB_STEP_SUMMARY) {
         $lines = @('## Plan', '', "Trigger: $eventName. Rehearsal: $rehearsal.", '')
-        if (@($events).Count -eq 0) { $lines += 'No event today.' }
+        if (@($events).Count -eq 0) { $lines += 'No event to build today.' }
         else {
             $lines += @($events | ForEach-Object { "- $($_.version), dated $($_.date), pinned at $($_.cutoff)" })
             $lines += @('', $(if ($approval -eq 'false') { 'Alphas only: publish runs without approval.' } else { 'Publish waits for approval.' }))

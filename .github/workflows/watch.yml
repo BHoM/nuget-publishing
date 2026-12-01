@@ -2,7 +2,8 @@ name: Watch nuget.org
 
 # Once a day: is every event's version from the 14 days before today complete on nuget.org, skipped
 # events included, does the calendar run out within six weeks, and is the newest commit on main 45 or more
-# days old? Opens an issue for each; issues are closed by hand.
+# days old? Opens an issue for each; issues are closed by hand. If the run fails, job alert opens
+# "watch.yml failed", or comments on it if it is already open, without using the repository's scripts.
 
 on:
   schedule:
@@ -38,3 +39,30 @@ jobs:
         run: |
           Import-Module ./scripts/Watch.psm1
           Invoke-Watch -CalendarPath calendar.json -ConfigPath config/repos.json
+
+  alert:
+    needs: [watch]
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    timeout-minutes: 5
+    steps:
+      - name: Open or comment on an issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MENTION: ${{ vars.RELEASE_TEAM_MENTION }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TRIGGER: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          body="${MENTION:+$MENTION }The $TRIGGER run of watch.yml did not finish. $RUN_URL"
+          open=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq '.[] | select(.pull_request == null and .title == "watch.yml failed") | .number')
+          if [ -n "$open" ]; then
+            read -r number <<<"$open"
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "watch.yml failed" --body "$body"
+          fi
