@@ -23,7 +23,7 @@ Two scheduled workflows do the work. `publish-nuget.yml` builds and publishes ea
 
 Every day, `publish-nuget.yml` starts on a schedule set for 05:17 UTC and passes through these jobs:
 
-1. `plan` selects the events dated today (UTC) that are not marked `skip` and whose 05:00 UTC cutoff has passed. With none, the run ends there. A scheduled run that starts after midnight UTC therefore selects nothing, and the event it was due to publish is left for the watch to flag and for a run by hand.
+1. `plan` selects the events dated today (UTC) that are not marked `skip` and whose 05:00 UTC cutoff has passed. With none, the run ends there. A scheduled run that starts after midnight UTC therefore selects nothing, and the event it was due to publish is left for the watch to flag and for a run by hand. A scheduled run also leaves out an event whose version is already complete on nuget.org, for example because it was published by hand earlier that day, and says so in its log.
 2. `build` builds and packs every package from the commit each `develop` branch pointed at just before 05:00 UTC. Scheduled runs can start hours late, and the build is pinned to 05:00 UTC on the event's date regardless.
 3. `validate` checks the packages and leaves out any that nuget.org already holds.
 4. `publish` pushes the packages to nuget.org, after approval if the run needs it (see below).
@@ -56,6 +56,8 @@ The watch also opens two warnings:
 - `Calendar runs out on <date>` when the last event in `calendar.json` is fewer than 42 days away or already past, or when the calendar has no events.
 - `Scheduled runs stop on <date>` when the newest commit on `main` is 45 or more days old.
 
+If the watch run itself fails or is cancelled, it opens `watch.yml failed`, or comments on that issue if it is already open.
+
 What to do about each issue is under [Issues the workflows open](#issues-the-workflows-open).
 
 ## Operating it
@@ -71,7 +73,7 @@ Members of the `nuget-publishers` team approve runs, review pull requests to thi
 
 GitHub notifies you of an approval request for the waiting run. On the run's page the `publish` job shows as waiting for review on the `nuget-org` or `nuget-org-auto` environment.
 
-Approve a run on the day it started (UTC). A run uses `calendar.json` as it was on the day it started, so a run still waiting on a later day is cancelled and started again by hand, not approved.
+Approve a run on the day it started (UTC). A run uses `calendar.json` as it was on the day it started, so a run still waiting on a later day is cancelled and started again by hand, not approved. This is a rule for approvers: the workflow refuses a re-run on a later day, but it does not stop a run's first attempt from being approved on a later day.
 
 On `nuget-org`, the environment a beta waits on, the person who started a run cannot approve it. A beta started by hand therefore needs two people.
 
@@ -156,6 +158,7 @@ Each of these issues mentions the release team. Close the issue once it is dealt
 | `publish-nuget.yml failed: <jobs>`, for example `publish (failure)` | Open the run linked in the issue, find the failed or cancelled job, and use the table below. A cancelled run opens this issue too. |
 | `NuGet <version> incomplete on nuget.org` | Publish that version by hand. Packages already on nuget.org with identical content are not pushed again. If the event is marked `skip`, this workflow does not publish it, so whoever publishes that version instead needs to complete it. |
 | `Calendar runs out on <date>` | Add the next events to `calendar.json` by pull request. |
+| `watch.yml failed` | The daily watch did not finish, so that day's checks did not happen. Open the run linked in the issue and fix the cause, then run `gh workflow run watch.yml --ref main` to check again. Later failures comment on this issue while it is open. |
 | `Scheduled runs stop on <date>` | `main` has had no commit for 45 days. Merge any small reviewed change to `main` before the date, then close the issue. See also [If nothing runs at all](#if-nothing-runs-at-all). |
 
 ### Failed runs
