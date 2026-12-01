@@ -18,6 +18,7 @@ BASH = shutil.which("bash")
 RUN_URL = "https://github.com/BHoM/nuget-publishing/actions/runs/1"
 
 STUB_GH = """#!/usr/bin/env bash
+if [ "$1" = api ] && [ -n "$STUB_API_FAILS" ]; then echo "HTTP 502" >&2; exit 1; fi
 if [ "$1" = api ]; then
   shift
   filter=""
@@ -71,11 +72,12 @@ class AlertStepTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp)
 
-    def run_step(self, issues, mention="@BHoM/nuget-publishers"):
+    def run_bash(self, issues, mention="@BHoM/nuget-publishers", api_fails=False):
         with open(self.issues, "w", encoding="utf-8") as f:
             json.dump(issues, f)
         open(self.log, "w").close()
         env = dict(os.environ)
+        env.pop("STUB_API_FAILS", None)
         env.update({
             "PATH": self.stubs + os.pathsep + env.get("PATH", ""),
             "STUB_LOG": self.log.replace("\\", "/"),
@@ -85,11 +87,16 @@ class AlertStepTests(unittest.TestCase):
             "RUN_URL": RUN_URL,
             "TRIGGER": "schedule",
         })
+        if api_fails:
+            env["STUB_API_FAILS"] = "1"
         proc = subprocess.run([BASH, "--noprofile", "--norc", "-c", alert_job()["steps"][0]["run"]], env=env,
                               capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         with open(self.log, encoding="utf-8") as f:
-            lines = f.read().splitlines()
+            return proc, f.read().splitlines()
+
+    def run_step(self, issues, mention="@BHoM/nuget-publishers"):
+        proc, lines = self.run_bash(issues, mention)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual([line for line in lines if line.startswith("API ")],
                          ["API --paginate", "API repos/BHoM/nuget-publishing/issues?state=open&per_page=100"])
         return [line for line in lines if not line.startswith("API ")]
@@ -113,6 +120,11 @@ class AlertStepTests(unittest.TestCase):
         calls = self.run_step(issues)
         self.assertEqual(len(calls), 1, calls)
         self.assertTrue(calls[0].startswith("issue create "), calls)
+
+    def test_a_failed_issue_lookup_fails_the_step_and_opens_nothing(self):
+        proc, lines = self.run_bash([], api_fails=True)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(lines, [])
 
     def test_without_a_mention_the_body_starts_with_the_message(self):
         calls = self.run_step([], mention="")

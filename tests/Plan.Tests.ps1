@@ -119,9 +119,9 @@ try {
     Remove-Item -LiteralPath $env:GITHUB_OUTPUT
     $asked = [Collections.Generic.List[string]]::new()
     $listed = { param($Url) $asked.Add($Url); [pscustomobject]@{ versions = @('10.0.0', '10.1.0-alpha.1.0') } }
-    Invoke-Plan -CalendarPath $cal -ConfigPath (Join-Path $root 'config/repos.json') -Now $noon -GetIndex $listed | Out-Null
+    $log = Invoke-Plan -CalendarPath $cal -ConfigPath (Join-Path $root 'config/repos.json') -Now $noon -GetIndex $listed 6>&1 | Out-String
     $out = @(Get-Content -LiteralPath $env:GITHUB_OUTPUT)
-    if (($out -contains 'events=[]') -and $asked.Count -eq 16) { Write-Host "PASS  Invoke-Plan on schedule with today's version complete on nuget.org writes events=[] after checking all 16 IDs" }
+    if (($out -contains 'events=[]') -and $asked.Count -eq 16 -and $log -like '*Skipping 10.1.0-alpha.1.0: every package is already on nuget.org*') { Write-Host "PASS  Invoke-Plan on schedule with today's version complete on nuget.org writes events=[] after checking all 16 IDs" }
     else { $failures++; Write-Host "FAIL  Invoke-Plan complete-version outputs: $($out -join ' | '); $($asked.Count) IDs checked" }
 
     $env:GITHUB_RUN_ATTEMPT = '2'
@@ -164,5 +164,5 @@ foreach ($c in $cutoffCases) {
     }
 }
 
-Write-Host "PowerShell $($PSVersionTable.PSVersion): $($cases.Count + $approvalCases.Count + 5 + $cutoffCases.Count) cases, $failures failed."
+Write-Host "PowerShell $($PSVersionTable.PSVersion): $($cases.Count + $approvalCases.Count + 6 + $cutoffCases.Count) cases, $failures failed."
 if ($failures -gt 0) { exit 1 }

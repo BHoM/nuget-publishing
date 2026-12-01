@@ -117,7 +117,7 @@ function Invoke-Plan {
     Write-ActionOutput -Name 'planned_on' -Value $now.UtcDateTime.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
     if ($env:GITHUB_STEP_SUMMARY) {
         $lines = @('## Plan', '', "Trigger: $eventName. Rehearsal: $rehearsal.", '')
-        if (@($events).Count -eq 0) { $lines += 'No event today.' }
+        if (@($events).Count -eq 0) { $lines += 'No event to build today.' }
         else {
             $lines += @($events | ForEach-Object { "- $($_.version), dated $($_.date), pinned at $($_.cutoff)" })
             $lines += @('', $(if ($approval -eq 'false') { 'Alphas only: publish runs without approval.' } else { 'Publish waits for approval.' }))
