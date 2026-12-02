@@ -13,6 +13,7 @@ The repository stores no nuget.org key. The `publish` job obtains a short-lived 
 | Try the release path without publishing | [Rehearsing](#rehearsing) |
 | Publish a missed or failed version | [Publishing by hand](#publishing-by-hand) |
 | Add, move or skip a release | [Changing the calendar](#changing-the-calendar) |
+| Publish a package that is not yet in the set | [Adding a package](#adding-a-package) |
 | Act on an issue the workflows opened, or fix a failed run | [When something goes wrong](#when-something-goes-wrong) |
 
 ## How a release works
@@ -145,6 +146,18 @@ Only these four keys are accepted:
 
 When the last event is fewer than 42 days away or already past, or the calendar has no events, the watch opens an issue titled `Calendar runs out on <date>`.
 
+### Adding a package
+
+A package is added by one reviewed pull request to `main` that adds it to both `config/repos.json` and the list of package IDs in `scripts/Test-Policy.py`. The pull request checks fail if the two lists differ.
+
+Before that pull request is merged:
+
+1. The package's repository needs a nuspec template in `.ci/BHoMBot/Nuget/` and a `README.md` at its root, or `build` fails.
+2. If the package ID does not exist on nuget.org yet, an owner of the BHoM packages on nuget.org pushes its first version by hand. The Trusted Publishing policies only allow new versions of packages that already exist, so this workflow cannot create one.
+3. An owner adds the ID to both nuget.org Trusted Publishing policies, "nuget-publishing nuget-org" and "nuget-publishing nuget-org-auto". A run uses one or the other depending on whether it waits for approval, so the ID has to be in both.
+
+Merge the pull request last. A run that includes the package before both policies cover it cannot push that package, and leaves the version partly published.
+
 ## When something goes wrong
 
 ### Re-running
@@ -158,7 +171,7 @@ These issues reach the release team because its members watch the repository for
 | Issue title | What to do |
 |---|---|
 | `publish-nuget.yml failed: <jobs>`, for example `publish (failure)` | Open the run linked in the issue, find the failed or cancelled job, and use the table below. A cancelled run opens this issue too. |
-| `NuGet <version> incomplete on nuget.org` | Publish that version by hand. Packages already on nuget.org with identical content are not pushed again; if `validate` reports different content, see [Respinning a version](#respinning-a-version). If the event is marked `skip`, this workflow does not publish it, so whoever publishes that version instead needs to complete it, unless it has been respun. |
+| `NuGet <version> incomplete on nuget.org` | Publish that version by hand. Packages already on nuget.org with identical content are not pushed again; if `validate` reports different content, see [Respinning a version](#respinning-a-version). If the event is marked `skip`, this workflow does not publish it, so whoever publishes that version instead needs to complete it, unless it was partly published and has been respun or left for the next alpha. |
 | `Calendar runs out on <date>` | Add the next events to `calendar.json` by pull request. |
 | `watch.yml failed` | The daily watch did not finish, so that day's checks did not happen. Open the run linked in the issue and fix the cause, then run `gh workflow run watch.yml --ref main` to check again. Later failures comment on this issue while it is open. |
 | `Scheduled runs stop on <date>` | `main` has had no commit for 45 days. Merge any small reviewed change to `main` before the date, then close the issue. See also [If nothing runs at all](#if-nothing-runs-at-all). |
@@ -174,7 +187,7 @@ These issues reach the release team because its members watch the repository for
 | `publish` failed part way | On the same day, use "Re-run failed jobs" on that run: it pushes the packages that run already built. Otherwise publish by hand, which rebuilds them and completes the version only if they come out identical. If `validate` then reports different content, respin. |
 | `plan` or `publish` says the run cannot be re-run | Publish by hand. |
 | `verify` timed out | nuget.org had not listed every package within 30 minutes. The next day's watch checks again. |
-| Issues mention nobody, or "Log in to nuget.org" failed | Check the repository variables `RELEASE_TEAM_MENTION` (the release team's mention) and `NUGET_USER` (the nuget.org profile name the Trusted Publishing policy was created under). |
+| Issues mention nobody, or "Log in to nuget.org" failed | Check the repository variables `RELEASE_TEAM_MENTION` (the release team's mention) and `NUGET_USER` (the nuget.org profile name the Trusted Publishing policies were created under). |
 
 ### Respinning a version
 
@@ -200,10 +213,10 @@ gh workflow run publish-nuget.yml --ref main -f version=10.1.0-alpha.1.1
 ```
 
 - All 16 packages are published at the new version. Keeping the original date means the run builds the same 05:00 UTC commits as the partial version.
-- Marking the original `skip` in the same pull request stops any later run from trying to complete it.
+- Marking the original `skip` in the same pull request stops any later run from trying to complete it. A partly published version is marked `skip` whether it is respun or not.
 - The packages already on nuget.org at the original version stay there. An owner of the packages can unlist them on the nuget.org website.
 - The watch keeps reporting the original as incomplete until 14 days after its date. Leave that issue open until then: if it is closed earlier, the next watch opens it again.
-- For an alpha, waiting for the next alpha instead is acceptable. A beta is respun.
+- For an alpha, waiting for the next alpha instead is acceptable. The original is still marked `skip`, by its own pull request, so no later run tries to complete it. A beta is respun.
 
 ### Stopping publication
 
