@@ -2,8 +2,9 @@ name: Publish NuGet packages
 
 # Builds the 16 public BHoM packages on the dates in calendar.json and publishes them to nuget.org
 # through Trusted Publishing. Only the publish job can obtain a nuget.org key, and it has no checkout.
-# A run whose events are all alphas publishes on the nuget-org-auto environment without approval;
-# any other run waits for a release-team approval on the nuget-org environment.
+# A run whose events are all alphas publishes on the nuget-org-auto environment without approval, unless
+# it is a scheduled run catching up an event dated before the day it runs; any other run waits for a
+# release-team approval on the nuget-org environment.
 
 on:
   schedule:
@@ -60,7 +61,8 @@ jobs:
     runs-on: windows-2022
     permissions:
       contents: read
-    # 15 minutes per event, and a day holds at most an alpha and a beta.
+    # 15 minutes per event, for an alpha and a beta: plan looks back 3 days, and this assumes events are two
+    # weeks apart other than a same-day alpha and beta. Test-Calendar does not enforce that.
     timeout-minutes: 35
     defaults:
       run:

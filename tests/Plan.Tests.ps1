@@ -24,7 +24,7 @@ $complete = { param($v) $true }
 $incomplete = { param($v) $false }
 
 $cases = @(
-    @{ Name = 'schedule, no event today'; Args = @{ EventName = 'schedule'; Now = (At '2027-01-16T05:17:00Z') }; Expect = @() },
+    @{ Name = 'schedule, nothing due in the look-back window'; Args = @{ EventName = 'schedule'; Now = (At '2027-02-01T05:17:00Z'); IsComplete = $never }; Expect = @() },
     @{ Name = 'schedule, one event today'; Args = @{ EventName = 'schedule'; Now = (At '2027-01-15T05:17:00Z'); IsComplete = $incomplete }; Expect = @('10.1.0-alpha.1.0@2027-01-15T05:00:00Z') },
     @{ Name = 'schedule, same-day beta and alpha come out alpha first'; Args = @{ EventName = 'schedule'; Now = (At '2027-03-26T05:17:00Z'); IsComplete = $incomplete }; Expect = @('10.1.0-alpha.6.0@2027-03-26T05:00:00Z', '10.1.0-beta.0@2027-03-26T05:00:00Z') },
     @{ Name = 'schedule, the only event today is skipped'; Args = @{ EventName = 'schedule'; Now = (At '2027-01-29T05:17:00Z') }; Expect = @() },
@@ -34,6 +34,16 @@ $cases = @(
     @{ Name = 'schedule, late run still on the event day (UTC)'; Args = @{ EventName = 'schedule'; Now = (At '2027-01-15T23:59:59Z'); IsComplete = $incomplete }; Expect = @('10.1.0-alpha.1.0@2027-01-15T05:00:00Z') },
     @{ Name = 'schedule, event today already complete on nuget.org is skipped'; Args = @{ EventName = 'schedule'; Now = (At '2027-01-15T16:53:00Z'); IsComplete = $complete }; Expect = @() },
     @{ Name = 'schedule, same day, only the beta still to publish'; Args = @{ EventName = 'schedule'; Now = (At '2027-03-26T16:53:00Z'); IsComplete = { param($v) $v -eq '10.1.0-alpha.6.0' } }; Expect = @('10.1.0-beta.0@2027-03-26T05:00:00Z') },
+    @{ Name = 'schedule, catch-up: missed day selected the next day'; Args = @{ EventName = 'schedule'; Now = (At '2027-01-16T05:17:00Z'); IsComplete = $incomplete }; Expect = @('10.1.0-alpha.1.0@2027-01-15T05:00:00Z') },
+    @{ Name = 'schedule, catch-up: missed day already complete on nuget.org is skipped'; Args = @{ EventName = 'schedule'; Now = (At '2027-01-16T05:17:00Z'); IsComplete = $complete }; Expect = @() },
+    @{ Name = 'schedule, catch-up: skipped event is not selected and not checked on nuget.org'; Args = @{ EventName = 'schedule'; Now = (At '2027-01-30T05:17:00Z'); IsComplete = $never }; Expect = @() },
+    @{ Name = 'schedule, catch-up: run over 24 hours late still selects the event'; Args = @{ EventName = 'schedule'; Now = (At '2027-01-17T02:00:00Z'); IsComplete = $incomplete }; Expect = @('10.1.0-alpha.1.0@2027-01-15T05:00:00Z') },
+    @{ Name = 'schedule, catch-up: last second of the third day after the event'; Args = @{ EventName = 'schedule'; Now = (At '2027-01-18T23:59:59Z'); IsComplete = $incomplete }; Expect = @('10.1.0-alpha.1.0@2027-01-15T05:00:00Z') },
+    @{ Name = 'schedule, catch-up: fourth day after the event is outside the window'; Args = @{ EventName = 'schedule'; Now = (At '2027-01-19T00:00:00Z'); IsComplete = $never }; Expect = @() },
+    @{ Name = 'schedule, catch-up: alpha and beta from the same missed day, alpha first'; Args = @{ EventName = 'schedule'; Now = (At '2027-03-27T05:17:00Z'); IsComplete = $incomplete }; Expect = @('10.1.0-alpha.6.0@2027-03-26T05:00:00Z', '10.1.0-beta.0@2027-03-26T05:00:00Z') },
+    @{ Name = 'schedule, catch-up: same missed day, beta listed first, alpha comes out first'; Calendar = @((Ev '2027-01-15' '10.1.0-beta.0' 6), (Ev '2027-01-15' '10.1.0-alpha.1.0')); Args = @{ EventName = 'schedule'; Now = (At '2027-01-16T05:17:00Z'); IsComplete = $incomplete }; Expect = @('10.1.0-alpha.1.0@2027-01-15T05:00:00Z', '10.1.0-beta.0@2027-01-15T05:00:00Z') },
+    @{ Name = 'schedule, catch-up: same missed day, alpha listed first, alpha comes out first'; Calendar = @((Ev '2027-01-15' '10.1.0-alpha.1.0'), (Ev '2027-01-15' '10.1.0-beta.0' 6)); Args = @{ EventName = 'schedule'; Now = (At '2027-01-16T05:17:00Z'); IsComplete = $incomplete }; Expect = @('10.1.0-alpha.1.0@2027-01-15T05:00:00Z', '10.1.0-beta.0@2027-01-15T05:00:00Z') },
+    @{ Name = 'schedule, catch-up: older date first, then alpha before beta'; Calendar = @((Ev '2027-01-16' '10.1.0-alpha.2.0'), (Ev '2027-01-15' '10.1.0-beta.0' 6), (Ev '2027-01-15' '10.1.0-alpha.1.0')); Args = @{ EventName = 'schedule'; Now = (At '2027-01-16T05:17:00Z'); IsComplete = $incomplete }; Expect = @('10.1.0-alpha.1.0@2027-01-15T05:00:00Z', '10.1.0-beta.0@2027-01-15T05:00:00Z', '10.1.0-alpha.2.0@2027-01-16T05:00:00Z') },
     @{ Name = 'dispatch, unknown version'; Args = @{ EventName = 'workflow_dispatch'; Version = '10.1.0-alpha.9.0'; Now = (At '2027-02-01T10:00:00Z'); IsComplete = $never }; Refuse = 'is not in calendar.json' },
     @{ Name = 'dispatch, version differing only in case is unknown'; Args = @{ EventName = 'workflow_dispatch'; Version = '10.1.0-ALPHA.1.0'; Now = (At '2027-02-01T10:00:00Z'); IsComplete = $never }; Refuse = 'is not in calendar.json' },
     @{ Name = 'dispatch, empty version'; Args = @{ EventName = 'workflow_dispatch'; Version = ''; Now = (At '2027-02-01T10:00:00Z'); IsComplete = $never }; Refuse = 'needs a version' },
@@ -53,7 +63,7 @@ $failures = 0
 foreach ($c in $cases) {
     $a = $c.Args
     try {
-        $events = Select-ReleaseEvent -Calendar $calendar @a
+        $events = Select-ReleaseEvent -Calendar $(if ($c.ContainsKey('Calendar')) { $c.Calendar } else { $calendar }) @a
         $got = @($events | ForEach-Object { "$($_.version)@$($_.cutoff)" })
         $sprintOk = @($events | Where-Object { $_.version -eq '10.1.0-beta.0' -and $_.sprint -ne 6 }).Count -eq 0
         if ($c.ContainsKey('Expect') -and (($got -join ',') -ceq ($c.Expect -join ',')) -and $sprintOk) { Write-Host "PASS  $($c.Name) -> [$($got -join ', ')]" }
@@ -124,6 +134,28 @@ try {
     if (($out -contains 'events=[]') -and $asked.Count -eq 16 -and $log -like '*Skipping 10.1.0-alpha.1.0: every package is already on nuget.org*') { Write-Host "PASS  Invoke-Plan on schedule with today's version complete on nuget.org writes events=[] after checking all 16 IDs" }
     else { $failures++; Write-Host "FAIL  Invoke-Plan complete-version outputs: $($out -join ' | '); $($asked.Count) IDs checked" }
 
+    # Catch-up on fixed instants: an alpha dated the day before the run waits for approval on a scheduled
+    # run, and still publishes without approval when someone starts the run by hand.
+    $fixed = At '2027-01-16T12:00:00Z'
+    Set-Content -LiteralPath $cal -Value '[ { "date": "2027-01-15", "version": "10.1.0-alpha.1.0" } ]'
+    Remove-Item -LiteralPath $env:GITHUB_OUTPUT
+    $env:GITHUB_STEP_SUMMARY = Join-Path $tmp 'summary.md'
+    Invoke-Plan -CalendarPath $cal -ConfigPath (Join-Path $root 'config/repos.json') -Now $fixed -GetIndex $notListed | Out-Null
+    $out = @(Get-Content -LiteralPath $env:GITHUB_OUTPUT)
+    $summary = Get-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Raw
+    $env:GITHUB_STEP_SUMMARY = $null
+    if (($out -like 'events=*10.1.0-alpha.1.0*').Count -eq 1 -and ($out -contains 'approval=true') -and ($out -contains 'planned_on=2027-01-16') -and $summary -like '*dated before today*waits for approval*') { Write-Host 'PASS  Invoke-Plan on schedule catching up an alpha from the day before writes approval=true' }
+    else { $failures++; Write-Host "FAIL  Invoke-Plan caught-up alpha outputs: $($out -join ' | '); summary: $summary" }
+
+    $env:GITHUB_EVENT_NAME = 'workflow_dispatch'; $env:INPUT_VERSION = '10.1.0-alpha.1.0'; $env:INPUT_REHEARSAL = 'false'
+    Remove-Item -LiteralPath $env:GITHUB_OUTPUT
+    Invoke-Plan -CalendarPath $cal -ConfigPath (Join-Path $root 'config/repos.json') -Now $fixed -GetIndex $notListed | Out-Null
+    $out = @(Get-Content -LiteralPath $env:GITHUB_OUTPUT)
+    if (($out -like 'events=*10.1.0-alpha.1.0*').Count -eq 1 -and ($out -contains 'approval=false')) { Write-Host 'PASS  Invoke-Plan on a manual run of an alpha from the day before still writes approval=false' }
+    else { $failures++; Write-Host "FAIL  Invoke-Plan manual past alpha outputs: $($out -join ' | ')" }
+    $env:GITHUB_EVENT_NAME = 'schedule'; $env:INPUT_VERSION = $null; $env:INPUT_REHEARSAL = $null
+
+    Set-Content -LiteralPath $cal -Value "[ { `"date`": `"$today`", `"version`": `"10.1.0-alpha.1.0`" } ]"
     $env:GITHUB_RUN_ATTEMPT = '2'
     Remove-Item -LiteralPath $env:GITHUB_OUTPUT
     try { Invoke-Plan -CalendarPath $cal -ConfigPath (Join-Path $root 'config/repos.json') -Now $noon -GetIndex $notListed | Out-Null; $failures++; Write-Host 'FAIL  plan ran on a second attempt' }
@@ -164,5 +196,5 @@ foreach ($c in $cutoffCases) {
     }
 }
 
-Write-Host "PowerShell $($PSVersionTable.PSVersion): $($cases.Count + $approvalCases.Count + 6 + $cutoffCases.Count) cases, $failures failed."
+Write-Host "PowerShell $($PSVersionTable.PSVersion): $($cases.Count + $approvalCases.Count + 8 + $cutoffCases.Count) cases, $failures failed."
 if ($failures -gt 0) { exit 1 }
