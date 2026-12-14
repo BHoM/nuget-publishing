@@ -9,6 +9,7 @@ The repository stores no nuget.org key. The `publish` job obtains a short-lived 
 | If you need to | Go to |
 |---|---|
 | Understand what happens on a release day | [How a release works](#how-a-release-works) |
+| Make sure a release goes out on its date | [Release day](#release-day) |
 | Approve a waiting run | [Approving a run](#approving-a-run) |
 | Try the release path without publishing | [Rehearsing](#rehearsing) |
 | Publish a missed or failed version | [Publishing by hand](#publishing-by-hand) |
@@ -71,6 +72,23 @@ When you join the team, set Watch > Custom > Issues on this repository. That is 
 
 > [!IMPORTANT]
 > Never disable or bypass the `Branch Safety` ruleset on `main`. Whatever is on `main` decides what is published to nuget.org and when: the calendar, the package list and the workflows. The packages themselves are built from each repository's `develop` branch. So every change to `main` goes through a reviewed pull request.
+
+### Release day
+
+Scheduled runs here can start many hours late, so a release date does not wait for the schedule. On each date in `calendar.json`, the release owner for that date checks at 09:00 UTC whether a scheduled run has started:
+
+1. Open the Actions tab and look for a `Publish NuGet packages` run started by the schedule that day.
+   - If one is waiting for approval and its summary lists that date's version under Plan, approve it as described in [Approving a run](#approving-a-run).
+   - If one is in progress and has not reached approval, wait for it rather than starting a second run.
+   - If none has started, start the release by hand: `gh workflow run publish-nuget.yml --ref main -f version=<version>`.
+2. When `verify` has passed, nuget.org lists every package at that version. A scheduled run that arrives later the same day finds the version complete and publishes nothing.
+
+How approval works on the day:
+
+- An alpha runs on `nuget-org-auto`. While that environment still has required reviewers (see the note under [Which runs wait for approval](#which-runs-wait-for-approval)), the run waits for approval and the person who started it can approve it. Without reviewers, the alpha is pushed at once.
+- A beta waits on `nuget-org`, where the person who started the run cannot approve it, so a beta date needs two members of the release team. Started by hand, an alpha and a beta due on the same date are two runs, because a run started by hand takes one version.
+
+Who is on duty for each date is set by the release team in its own guide, not in this repository.
 
 ### Approving a run
 
